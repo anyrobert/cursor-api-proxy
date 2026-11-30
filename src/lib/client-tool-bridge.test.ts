@@ -204,3 +204,31 @@ describe("ClientToolBridge retries of timed-out calls (#64)", () => {
     await expect(retry).rejects.toThrow();
   });
 });
+
+describe("ClientToolBridge call ids a client rewrote", () => {
+  it("resolves a call whose id lost its punctuation on the way back", async () => {
+    const { bridge, call, parked } = await connect();
+    const weather = call("weather", { city: "Paris" });
+    const [weatherCall] = await parked(1);
+
+    // Transcript sanitizers that keep only [A-Za-z0-9] (OpenClaw's does for
+    // providers it does not own) turn call_<hex> into call<hex>.
+    const rewritten = weatherCall.callId.replace(/[^A-Za-z0-9]/g, "");
+    expect(rewritten).not.toBe(weatherCall.callId);
+    expect(bridge.has(weatherCall.callId)).toBe(true);
+    expect(bridge.has(rewritten)).toBe(true);
+
+    bridge.resolveOutputs([{ callId: rewritten, output: "sunny" }]);
+    await expect(weather).resolves.toMatchObject(text("sunny"));
+    expect(bridge.pendingCalls()).toEqual([]);
+  });
+
+  it("still refuses an id that names no parked call", async () => {
+    const { bridge } = await connect();
+    const rewritten = "calldeadbeefdeadbeefdeadbeefdeadbeef";
+    expect(bridge.has(rewritten)).toBe(false);
+    expect(() =>
+      bridge.resolveOutputs([{ callId: rewritten, output: "sunny" }]),
+    ).toThrow(/Unknown tool call_id/);
+  });
+});
