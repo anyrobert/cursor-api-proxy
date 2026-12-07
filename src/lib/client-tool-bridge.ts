@@ -28,6 +28,19 @@ type AgentRequest = {
   reject: (error: Error) => void;
 };
 
+/**
+ * A call id as it comes back from a client, reduced to the characters every
+ * client keeps.
+ *
+ * The id is opaque and the client should echo it unchanged, but some rewrite
+ * it first: transcript sanitizers that allow only `[A-Za-z0-9]` turn
+ * `call_ab12` into `callab12` (OpenClaw does this for any provider it does
+ * not own), so compare on this form and an echoed id still names its call.
+ */
+function normalizeToolCallId(callId: string): string {
+  return callId.replace(/[^A-Za-z0-9]/g, "").toLowerCase();
+}
+
 type ParkedCall = PendingClientToolCall & {
   /** Handed to the API caller in a tool_calls turn. */
   exposed: boolean;
@@ -273,7 +286,25 @@ export class ClientToolBridge {
   }
 
   has(callId: string): boolean {
-    return this.#pending.has(callId);
+    return this.#resolveCallId(callId) !== undefined;
+  }
+
+  /**
+   * The parked call `callId` names, matching a rewritten id to its call.
+   * Ambiguous when two parked calls share a normalized form, which this
+   * proxy never issues (ids are random UUIDs) but a client could.
+   */
+  #resolveCallId(callId: string): string | undefined {
+    if (this.#pending.has(callId)) return callId;
+    const wanted = normalizeToolCallId(callId);
+    if (!wanted) return undefined;
+    let match: string | undefined;
+    for (const candidate of this.#pending.keys()) {
+      if (normalizeToolCallId(candidate) !== wanted) continue;
+      if (match !== undefined) return undefined;
+      match = candidate;
+    }
+    return match;
   }
 
   get listed(): boolean {
@@ -285,14 +316,17 @@ export class ClientToolBridge {
   }
 
   resolveOutputs(outputs: readonly ClientToolOutput[]): void {
-    for (const output of outputs) {
-      const call = this.#pending.get(output.callId);
-      if (!call) throw new Error(`Unknown tool call_id: ${output.callId}`);
-    }
-    for (const output of outputs) {
-      const call = this.#pending.get(output.callId);
+    const resolved = outputs.map((output) => {
+      const callId = this.#resolveCallId(output.callId);
+      if (callId === undefined) {
+        throw new Error(`Unknown tool call_id: ${output.callId}`);
+      }
+      return { output, callId };
+    });
+    for (const { output, callId } of resolved) {
+      const call = this.#pending.get(callId);
       if (!call) continue;
-      this.#pending.delete(output.callId);
+      this.#pending.delete(callId);
       const result: ToolCallResult = {
         content: [{ type: "text", text: output.output }],
         ...(output.isError ? { isError: true } : {}),
