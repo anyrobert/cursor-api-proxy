@@ -236,14 +236,18 @@ describe("AcpToolSession", () => {
   });
 
   it("expires parked tool turns after the configured TTL", async () => {
+    // The TTL starts when collect() starts, so it must outlast the fake
+    // agent's tool turn even on a slow CI runner.
     const session = createSession("tool_call", undefined, {
-      timeoutMs: 100,
+      timeoutMs: 500,
     });
     await session.start("Use weather");
     const first = await session.collect();
     expect(first.status).toBe("tool_calls");
-    await new Promise((resolve) => setTimeout(resolve, 180));
-    expect(session.closed).toBe(true);
+    expect(session.closed).toBe(false);
+    await vi.waitFor(() => expect(session.closed).toBe(true), {
+      timeout: 3000,
+    });
   });
 
   it("fails the live turn when the ACP process exits", async () => {
