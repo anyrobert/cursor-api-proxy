@@ -61,6 +61,10 @@ function spawnChild(cmd: string, args: string[], opts: RunOptions) {
   });
 
   if (useStdin && opts.stdinContent !== undefined && child.stdin) {
+    // A CLI that exits before reading its prompt makes the write fail with
+    // EPIPE/EOF on stdin, not on the ChildProcess; unhandled it kills the
+    // server. The exit code and stderr are reported by the close handler.
+    child.stdin.on("error", () => {});
     child.stdin.write(opts.stdinContent, "utf8");
     child.stdin.end();
   }
