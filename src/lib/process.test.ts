@@ -216,6 +216,30 @@ describe("run AbortSignal", () => {
   }, 5000);
 });
 
+describe("stdin write to a child that exits early", () => {
+  // CLI that fails before reading its prompt (bad auth, unknown model): a
+  // prompt larger than the pipe buffer then hits EPIPE on the child's stdin.
+  const exitsEarly = "console.error('not logged in'); process.exit(3)";
+  const bigPrompt = "x".repeat(4 * 1024 * 1024);
+
+  it("run resolves with the child's exit code instead of crashing", async () => {
+    const result = await run(node, ["-e", exitsEarly], {
+      stdinContent: bigPrompt,
+    });
+    expect(result.code).toBe(3);
+    expect(result.stderr).toContain("not logged in");
+  });
+
+  it("runStreaming resolves with the child's exit code instead of crashing", async () => {
+    const result = await runStreaming(node, ["-e", exitsEarly], {
+      stdinContent: bigPrompt,
+      onLine: () => {},
+    });
+    expect(result.code).toBe(3);
+    expect(result.stderr).toContain("not logged in");
+  });
+});
+
 describe("killAllChildProcesses", () => {
   it("kills in-flight processes and subsequent calls are safe no-ops", async () => {
     const resultPromise = run(node, ["-e", "setTimeout(() => {}, 30000)"]);
